@@ -1,0 +1,58 @@
+name: drbear
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: drbear
+      POSTGRES_PASSWORD: drbear-local
+      POSTGRES_DB: drbear
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drbear -d drbear"]
+      interval: 3s
+      timeout: 4s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 4s
+      retries: 15
+  migrate:
+    image: migrate/migrate:v4.19.1
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend/migrations:/migrations:ro
+    command: ["-path", "/migrations", "-database", "postgres://drbear:drbear-local@db:5432/drbear?sslmode=disable", "up"]
+  app:
+    build:
+      context: .
+      dockerfile: build/package/Dockerfile
+    init: true
+    environment:
+      DATABASE_URL: postgres://drbear:drbear-local@db:5432/drbear?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      ADDR: :8080
+      STATIC_DIR: /app/public
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["monitoring"]
+    depends_on:
+      - app
+    volumes:
+      - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+volumes:
+  database:
